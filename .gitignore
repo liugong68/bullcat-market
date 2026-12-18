@@ -10,3 +10,7 @@ venv/
 
 # 依赖管理
 .pytest_cache/
+
+# 爬虫运行时数据（去重存档与每日台账）
+bid_crawler/data/seen.json
+bid_crawler/data/history/
