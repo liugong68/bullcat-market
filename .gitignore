@@ -1,0 +1,12 @@
+# 密钥与本地环境
+.env
+*.local
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 依赖管理
+.pytest_cache/
