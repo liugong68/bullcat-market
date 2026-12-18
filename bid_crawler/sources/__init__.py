@@ -1,8 +1,8 @@
 """数据源适配器包。统一返回 Notice 列表。"""
 
-from . import search
+from . import multi_engine
 
-# 已启用的数据源：全网检索（360）为唯一主力入口
-SOURCES = [search]
+# 全口径多引擎检索（360/必应/搜狗移动/百度移动）为唯一主力入口
+SOURCES = [multi_engine]
 
-__all__ = ["SOURCES", "search"]
+__all__ = ["SOURCES", "multi_engine"]

@@ -1,18 +1,17 @@
-"""分析模块：对招标人/采购人（业主单位）做尽调八项。
+"""分析模块：对招标人/采购人（业主）做尽调八项，强调【可操作性】。
 
-尽调八项（用户明确指定，逐项必做）：
-1. 负责部门
-2. 负责部门的领导
-3. 上级单位
-4. 上级单位主管领导
-5. 近一年为其服务的代理公司
-6. 近一年的招标项目
-7. 中标金额
-8. 基于上述的分析数据
+用户明确要求（勿忘）：
+- 尽调八项：负责部门/部门领导/上级单位/上级主管领导/近一年代理公司/
+  近一年招标项目/中标金额/分析数据。
+- 信息必须有可操作性，不能是空话：每条结论尽量附来源URL；领导/金额
+  只有公开披露才填，未披露标注"未披露·需核实"，严禁编造。
+- 第8项必须是给总经理的可执行动作：找谁、何时切入、怎么切入、竞争态势。
 
-信息边界：仅用公开渠道；领导信息未披露标注"未披露·需核实"，严禁编造人名。
-方法：先对每个业主做补充检索（360），把公开线索喂给模型整理；搜不到的字段
-明确标注。模型知识仅用于推断隶属关系等常识，不编造具体人名与金额。
+方法：
+1. 官网连接已由 official.enrich_notice 抓取一手正文与事实（联系人/部门/
+   代理公司/金额/截止日期）→ 作为最强证据。
+2. 对每个业主再做定向检索（上级单位/近一年代理/中标项目），抓取线索与URL。
+3. 把"一手事实 + 检索线索 + 来源URL"喂给模型整理成八项，要求每条带来源。
 """
 
 import json
@@ -26,27 +25,29 @@ import requests
 from bs4 import BeautifulSoup
 from tokenhub import TokenHubClient
 
-from . import config
+from . import config, official
 from .models import Notice
 
 logger = logging.getLogger(__name__)
 
 ANALYSIS_MODEL = os.environ.get("BID_ANALYSIS_MODEL", "deepseek-v4.1-flash-1214")
-MAX_TOKENS = 1800
+MAX_TOKENS = 2200
 
-SYSTEM = """你是辽宁招标情报尽调助手，服务于一家招标代理公司。
-任务：针对给定的业主单位（招标人/采购人），基于提供的公开检索线索，输出结构化尽调信息。
+SYSTEM = """你是辽宁文星招投标代理有限公司总经理的尽调助手。
+任务：基于提供的【官网一手事实】和【公开检索线索】，输出对该业主单位的可操作尽调。
 
-严格要求：
-1. 只输出一个合法 JSON 对象，不要输出解释文字、不要代码块标记。
-2. 字段值必须来自"公开检索线索"或行业常识（如某大学的主管单位）。
-3. 具体人名、金额、项目名：只有线索里明确出现才填写；否则填"公开渠道未披露·需核实"。严禁编造人名和金额。
-4. 隶属关系、单位性质等可基于常识合理判断，但要在值后标注"（据公开信息）"。
-5. 第8项分析数据要基于前7项给出：该业主的业务规模、代理机会价值、文星切入建议。
+铁律：
+1. 只输出一个合法 JSON 对象，无解释文字、无代码块标记。
+2. 每条字段值后必须附来源：格式为 "内容【来源:域名或URL】"。
+   来自官网一手事实的标注【来源:官网原文】，来自检索线索的标注该线索URL。
+3. 具体人名、金额、项目名：只有线索/事实里明确出现才填写；否则填"公开渠道未披露·需核实"。严禁编造。
+4. 隶属关系等常识判断填值后标注"（据公开信息）"。
+5. 第8项"分析数据"必须可操作，包含：①业务价值判断 ②关键时间窗口
+   ③建议对接人/部门 ④切入策略与竞争态势。不要空话套话。
 
 JSON 字段（键名固定）：
 {
-  "业主单位": "标准全称",
+  "业主单位": "",
   "负责部门": "",
   "部门领导": "",
   "上级单位": "",
@@ -59,36 +60,29 @@ JSON 字段（键名固定）：
 """
 
 
-def _search_owner(owner: str, max_results: int = 8) -> str:
-    """对业主做补充检索，返回公开线索文本。"""
+def _search_owner(owner: str, max_results: int = 6) -> list[dict]:
+    """对业主做定向检索，返回带URL的线索。"""
     if not owner or len(owner) < 3:
-        return ""
+        return []
     queries = [
         f"{owner} 上级主管单位",
-        f"{owner} 招标代理机构 遴选",
-        f"{owner} 招标 中标金额 2025 2026",
+        f"{owner} 招标代理 中标 2025 2026",
+        f"{owner} 采购 招标项目 中标金额",
     ]
     clues = []
     sess = requests.Session()
     for q in queries:
         try:
-            r = sess.get(config.SOGOU_BASE + quote(q), headers=config.HEADERS,
-                         timeout=config.REQUEST_TIMEOUT)
-            soup = BeautifulSoup(r.text, "html.parser")
-            for h3 in soup.select("h3")[:max_results]:
-                block = h3.find_parent("li") or h3.parent
-                title = h3.get_text(" ", strip=True)
-                if not title:
-                    continue
-                desc = ""
-                if block:
-                    p = block.find(["p", "div"], class_=lambda c: c and ("desc" in c or "res-desc" in c))
-                    desc = p.get_text(" ", strip=True)[:180] if p else ""
-                clues.append(f"- {title} {desc}")
+            r = sess.get(config.ENGINES["360"].format(q=quote(q)),
+                         headers=config.HEADERS_MOBILE, timeout=config.REQUEST_TIMEOUT)
+            from .sources.multi_engine import _parse_360
+            notes = _parse_360(r.text, __import__("datetime").date.today())
+            for n in notes[:max_results]:
+                clues.append({"title": n.title, "url": n.url, "snippet": n.snippet[:160]})
         except Exception as exc:
-            logger.warning("[analyzer] 业主检索失败 q=%s: %s", q, exc)
+            logger.warning("[analyzer] 业主检索失败 %s: %s", q, exc)
         time.sleep(config.REQUEST_DELAY)
-    return "\n".join(clues[:30])
+    return clues[:18]
 
 
 def _parse_json(raw: str) -> dict:
@@ -110,22 +104,41 @@ def _parse_json(raw: str) -> dict:
 
 
 def analyze_notice(notice: Notice, client: TokenHubClient | None = None) -> Notice:
-    """对一条机会的业主做尽调八项，填充 Notice。"""
+    """对一条机会的业主做尽调八项（可操作版）。"""
     client = client or TokenHubClient(model=ANALYSIS_MODEL)
     owner = notice.owner_name or notice.title[:30]
 
-    # 补充检索公开线索
+    # 1) 官网一手事实（enrich 已填充 official_text 与 _facts）
+    if not getattr(notice, "_facts", None):
+        official.enrich_notice(notice)
+    facts = getattr(notice, "_facts", {}) or {}
+    fact_lines = []
+    for k, vals in facts.items():
+        if vals:
+            fact_lines.append(f"- {k}: {'; '.join(map(str, vals))}")
+    official_block = "\n".join(fact_lines) if fact_lines else "（未抓到官网一手正文）"
+    if notice.official_backtrack:
+        official_block += f"\n- 回溯官方源: {notice.official_backtrack}"
+
+    # 2) 定向检索线索（带URL）
     clues = _search_owner(owner)
+    clue_lines = []
+    for c in clues:
+        src = urlparse_domain(c["url"])
+        clue_lines.append(f"- {c['title']} {c['snippet']} 【来源:{src}】{c['url']}")
+    clue_block = "\n".join(clue_lines) if clue_lines else "（未检索到额外公开线索）"
+
     context = (
         f"业主单位：{owner}\n"
         f"所在地区：{notice.location}\n"
         f"关联公告：{notice.title}\n"
-        f"公告摘要：{notice.snippet[:300]}\n\n"
-        f"【公开检索线索】\n{clues if clues else '（未检索到额外公开线索，请基于单位常识判断隶属关系，其余标注未披露）'}"
+        f"公告摘要：{notice.snippet[:250]}\n\n"
+        f"【官网一手事实（最强证据）】\n{official_block}\n\n"
+        f"【公开检索线索（含来源URL）】\n{clue_block}"
     )
 
     raw = ""
-    for attempt in range(3):  # 偶发空响应重试
+    for attempt in range(3):
         try:
             raw = client.chat(context, system=SYSTEM, max_tokens=MAX_TOKENS)
             if raw and raw.strip():
@@ -137,7 +150,7 @@ def analyze_notice(notice: Notice, client: TokenHubClient | None = None) -> Noti
     data = _parse_json(raw)
     notice.analysis_raw = raw
     if not data:
-        notice.d8_analysis = "公开渠道未披露·需核实（分析生成失败）"
+        notice.d8_analysis = "公开渠道未披露·需核实（尽调生成失败，请人工复核）"
         return notice
 
     notice.d1_dept = str(data.get("负责部门", "公开渠道未披露·需核实"))
@@ -150,8 +163,27 @@ def analyze_notice(notice: Notice, client: TokenHubClient | None = None) -> Noti
     notice.d8_analysis = str(data.get("分析数据", ""))
     if data.get("业主单位"):
         notice.owner_name = str(data["业主单位"])
+
+    # 汇集来源URL：官网原文 + 回溯URL + 检索线索URL
+    ev = []
+    if notice.official_backtrack:
+        ev.append(notice.official_backtrack)
+    elif notice.is_official and notice.url:
+        ev.append(notice.url)
+    elif notice.url:
+        ev.append(notice.url)
+    ev += [c["url"] for c in clues if c.get("url")]
+    notice.evidence = list(dict.fromkeys(ev))[:12]
     notice.analyzed = True
     return notice
+
+
+def urlparse_domain(url: str) -> str:
+    try:
+        from urllib.parse import urlparse
+        return urlparse(url).netloc.replace("www.", "")
+    except Exception:
+        return ""
 
 
 def analyze_all(notices: list[Notice], client: TokenHubClient | None = None,
@@ -159,6 +191,6 @@ def analyze_all(notices: list[Notice], client: TokenHubClient | None = None,
     client = client or TokenHubClient(model=ANALYSIS_MODEL)
     targets = notices[:limit] if limit else notices
     for i, n in enumerate(targets, 1):
-        logger.info("[analyzer] 尽调 %d/%d: %s", i, len(targets), n.title[:40])
+        logger.info("[analyzer] 官网连接+尽调 %d/%d: %s", i, len(targets), n.title[:40])
         analyze_notice(n, client)
     return notices

@@ -1,6 +1,6 @@
 """统一数据模型：一条代理机构遴选机会 + 对招标人（业主）的尽调八项。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 
@@ -8,31 +8,42 @@ from datetime import date
 class Notice:
     """一条"遴选招标代理机构"公告，及其招标人尽调信息。"""
 
-    # --- 公告本身 ---
     title: str
-    url: str
+    url: str                          # 真实原发布URL（非跳转链）
     publish_date: date
-    source: str                      # 来源平台/站点
-    snippet: str = ""                # 搜索摘要
-    location: str = ""               # 地市
-    owner_name: str = ""             # 招标人/采购人（业主单位）名称，从标题/摘要提取
+    source: str
+    snippet: str = ""
+    location: str = ""
+    owner_name: str = ""
 
-    # --- 对招标人/采购人的尽调八项 ---
-    d1_dept: str = ""                # 1. 负责部门
-    d2_dept_leader: str = ""         # 2. 负责部门的领导
-    d3_parent_org: str = ""          # 3. 上级单位
-    d4_parent_leader: str = ""       # 4. 上级单位主管领导
-    d5_agents_1y: str = ""           # 5. 近一年为其服务的代理公司
-    d6_projects_1y: str = ""         # 6. 近一年的招标项目
-    d7_amounts_1y: str = ""          # 7. 中标金额
-    d8_analysis: str = ""            # 8. 基于上述的分析数据
+    # 来源质量标记
+    raw_domain: str = ""              # 真实URL域名
+    is_paid: bool = False             # 是否收费聚合站
+    is_official: bool = False         # 是否官方源(gov/edu/ggzy)
+    official_backtrack: str = ""      # 回溯到的官方源URL（若原为收费站）
+
+    # 官网连接抓取到的一手正文（用于尽调）
+    official_text: str = ""
+
+    # 尽调八项（每项含"值 + 来源URL"）
+    d1_dept: str = ""
+    d2_dept_leader: str = ""
+    d3_parent_org: str = ""
+    d4_parent_leader: str = ""
+    d5_agents_1y: str = ""
+    d6_projects_1y: str = ""
+    d7_amounts_1y: str = ""
+    d8_analysis: str = ""
+    evidence: list[str] = field(default_factory=list)  # 尽调来源URL清单
 
     analyzed: bool = False
     analysis_raw: str = ""
 
     @property
     def uid(self) -> str:
-        return f"{self.source}::{self.title}"
+        # 用归一化键做跨引擎/跨转载去重
+        from . import config
+        return config.normalize_key(self.title)
 
     def to_dict(self) -> dict:
         return {
@@ -40,6 +51,12 @@ class Notice:
             "publish_date": self.publish_date.isoformat(),
             "source": self.source, "snippet": self.snippet,
             "location": self.location, "owner_name": self.owner_name,
+            "source_quality": {
+                "domain": self.raw_domain,
+                "is_official": self.is_official,
+                "is_paid_aggregator": self.is_paid,
+                "official_backtrack": self.official_backtrack,
+            },
             "尽调": {
                 "1_负责部门": self.d1_dept,
                 "2_部门领导": self.d2_dept_leader,
@@ -49,6 +66,7 @@ class Notice:
                 "6_近一年招标项目": self.d6_projects_1y,
                 "7_中标金额": self.d7_amounts_1y,
                 "8_分析数据": self.d8_analysis,
+                "来源链接": self.evidence,
             },
             "analyzed": self.analyzed,
         }
