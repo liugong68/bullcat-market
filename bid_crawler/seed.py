@@ -70,31 +70,56 @@ def load_seed_notices(today: date) -> list[Notice]:
             parent_note = "属地卫生健康委员会（据公开信息）"
         elif "政府机关" in ind:
             parent_note = "所属地方人民政府（据公开信息）"
+        elif "事业单位/生态环境" in ind:
+            parent_note = "辽宁省生态环境厅（据公开信息）"
+        elif "事业单位/农业农村" in ind:
+            parent_note = "属地农业农村局/人民政府（据公开信息）"
+        elif "国企/央企" in ind:
+            parent_note = "中国邮政集团有限公司（据公开信息）"
+        elif "电力/国企" in ind:
+            parent_note = "属地国资监管机构/上级电力集团（据公开信息）"
+        elif "水利" in ind:
+            parent_note = "辽宁省水利厅（据公开信息）"
 
         n.d1_dept = f"{dept}【来源:官网原文】" if dept else "公开渠道未披露·需核实"
-        leader = f"{contact}（{phone or email}）【来源:官网原文】" if contact else "公开渠道未披露·需核实"
+        if contact and "未披露" in contact:
+            ways = "/".join(x for x in [phone, email] if x and "未披露" not in x)
+            leader = (f"部门领导姓名公开渠道未披露·需核实；经办联系方式 {ways}【来源:官网原文】"
+                      if ways else "公开渠道未披露·需核实")
+        elif contact:
+            leader = f"{contact}（{'/'.join(x for x in [phone, email] if x)}）【来源:官网原文】"
+        elif phone or email:
+            leader = f"经办联系方式 {'/'.join(x for x in [phone, email] if x)}；领导姓名公开渠道未披露·需核实【来源:官网原文】"
+        else:
+            leader = "公开渠道未披露·需核实"
         n.d2_dept_leader = leader
-        n.d3_parent_org = f"{parent_note}" if parent_note else "公开渠道未披露·需核实"
+        n.d3_parent_org = parent_note or "公开渠道未披露·需核实"
         n.d4_parent_leader = "公开渠道未披露·需核实（领导姓名未公开披露）"
-        agents = item.get("中选代理", "")
-        n.d5_agents_1y = f"{agents}【来源:官网原文】" if agents else "公开渠道未披露·需核实"
-        projects = item.get("标题", "")
-        n.d6_projects_1y = f"{projects}【来源:官网原文】"
+        agents = item.get("近一年代理公司") or item.get("中选代理", "")
+        n.d5_agents_1y = f"{agents}" if agents else "公开渠道未披露·需核实"
+        projects = item.get("近一年招标项目") or item.get("标题", "")
+        n.d6_projects_1y = f"{projects}"
         quote_ = item.get("报价", "")
         amounts = item.get("金额", "")
-        n.d7_amounts_1y = (f"{quote_ or amounts}【来源:官网原文】"
-                           if (quote_ or amounts) else "公开渠道未披露·需核实")
-        # 可操作分析
+        n.d7_amounts_1y = (f"{quote_ or amounts}" if (quote_ or amounts)
+                           else "公开渠道未披露·需核实")
+        # 可操作分析：优先使用人工核实过的定制分析
         deadline = item.get("截止", "")
-        n.d8_analysis = (
-            f"业务判断：{item.get('行业','')}业主，代理机构遴选/入围机会，"
-            f"服务内容含招标代理全流程。关键窗口：报名/响应截止 {deadline or '见官网'}。"
-            f"对接路径：联系 {contact or '官网公布的项目联系人'}（{phone or email or '见官网'}），"
-            f"部门 {dept or '见官网'}。竞争态势：{('本条为结果公告，中选方为 '+agents) if agents else '同类项目通常多家竞争，需突出备案资质与本地化服务'}。"
-            f"建议：核验辽宁政府采购网/建设工程信息网/招标投标监管网三网备案齐全，"
-            f"按官网要求准备材料并在截止前递交。"
-        )
-        n.evidence = [url] if url else []
+        custom_analysis = item.get("尽调分析", "")
+        if custom_analysis:
+            n.d8_analysis = custom_analysis
+        else:
+            is_result = any(k in item.get("类型", "") or k in item.get("标题", "")
+                            for k in ("结果", "中选", "公示"))
+            n.d8_analysis = (
+                f"业务判断：{item.get('行业','')}业主，代理机构遴选/入围机会，"
+                f"服务内容含招标代理全流程。关键窗口：报名/响应截止 {deadline or '见官网'}。"
+                f"对接路径：联系 {contact or '官网公布的项目联系人'}（{phone or email or '见官网'}），"
+                f"部门 {dept or '见官网'}。竞争态势：{('结果类公告，中选方为 '+agents) if (is_result and agents) else '同类项目通常多家竞争，需突出备案资质与本地化服务'}。"
+                f"建议：核验辽宁政府采购网/建设工程信息网/招标投标监管网三网备案齐全，"
+                f"按官网要求准备材料并在截止前递交。"
+            )
+        n.evidence = ([url] if url else []) + list(item.get("佐证链接", []))
         n.analyzed = True
         notices.append(n)
 

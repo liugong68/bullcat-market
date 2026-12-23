@@ -21,6 +21,7 @@ class Notice:
     is_paid: bool = False             # 是否收费聚合站
     is_official: bool = False         # 是否官方源(gov/edu/ggzy)
     official_backtrack: str = ""      # 回溯到的官方源URL（若原为收费站）
+    date_verified: bool = True        # 发布日期是否来自页面明文（False=推测为当日，不进简报）
 
     # 官网连接抓取到的一手正文（用于尽调）
     official_text: str = ""

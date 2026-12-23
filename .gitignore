@@ -14,3 +14,6 @@ venv/
 # 爬虫运行时数据（去重存档与每日台账）
 bid_crawler/data/seen.json
 bid_crawler/data/history/
+
+# 工作区运行记忆（非交付物）
+.workbuddy/

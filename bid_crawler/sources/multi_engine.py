@@ -51,16 +51,17 @@ def _clean_jump(url: str) -> str:
     return url if url.startswith("http") else ("https:" + url if url.startswith("//") else "")
 
 
-def _extract_date(text: str, today: date) -> date:
+def _extract_date(text: str, today: date) -> tuple[date, bool]:
+    """返回 (发布日期, 是否页面明文核实)。无明文日期不得默认当日混入近1个月简报。"""
     m = RE_DATE.search(text)
     if m:
         try:
             d = date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
             if 0 <= (today - d).days <= 30:
-                return d
+                return d, True
         except ValueError:
             pass
-    return today
+    return today, False
 
 
 def _parse_360(html: str, today: date) -> list[Notice]:
@@ -75,10 +76,12 @@ def _parse_360(html: str, today: date) -> list[Notice]:
         real = _clean_jump(a.get("data-url", ""))
         block = a.find_parent("li") or a.parent
         snippet = block.get_text(" ", strip=True)[:240] if block else ""
+        pub_date, verified = _extract_date(snippet + title, today)
         out.append(Notice(
-            title=title, url=real, publish_date=_extract_date(snippet + title, today),
+            title=title, url=real, publish_date=pub_date,
             source=NAME, snippet=snippet, location=_guess_location(title),
             owner_name=_guess_owner(title), raw_domain=_domain(real),
+            date_verified=verified,
         ))
     return out
 
@@ -94,10 +97,12 @@ def _parse_bing(html: str, today: date) -> list[Notice]:
         real = a["href"]
         li = h2.find_parent("li")
         snippet = li.get_text(" ", strip=True)[:240] if li else ""
+        pub_date, verified = _extract_date(snippet + title, today)
         out.append(Notice(
-            title=title, url=real, publish_date=_extract_date(snippet + title, today),
+            title=title, url=real, publish_date=pub_date,
             source=NAME, snippet=snippet, location=_guess_location(title),
             owner_name=_guess_owner(title), raw_domain=_domain(real),
+            date_verified=verified,
         ))
     return out
 
@@ -114,10 +119,12 @@ def _parse_generic(html: str, today: date, engine: str) -> list[Notice]:
         real = _clean_jump(a.get("href", "")) if a else ""
         block = h3.find_parent("li") or h3.parent
         snippet = block.get_text(" ", strip=True)[:240] if block else ""
+        pub_date, verified = _extract_date(snippet + title, today)
         out.append(Notice(
-            title=title, url=real, publish_date=_extract_date(snippet + title, today),
+            title=title, url=real, publish_date=pub_date,
             source=NAME, snippet=snippet, location=_guess_location(title),
             owner_name=_guess_owner(title), raw_domain=_domain(real),
+            date_verified=verified,
         ))
     return out
 
@@ -203,8 +210,19 @@ def fetch(win_start: date, win_end: date, max_queries: int = 60) -> list[Notice]
             dedup[key] = n
 
     # 2) 收费站处理：保留为线索但标注；若有同业主官方源则优先（已在去重中实现）
+    # 质量闸门（用户铁律）：无真实URL或发布日期未经页面明文核实者不得进入简报；
+    # 非辽宁省公告一律剔除（检索词含"辽宁"易召回外省同类文章）。
+    other_provinces = ("宁夏", "吉林", "黑龙江", "北京", "河北", "山东", "河南",
+                       "江苏", "浙江", "广东", "四川", "陕西", "山西", "内蒙古",
+                       "天津", "上海", "重庆", "湖北", "湖南", "安徽", "福建",
+                       "江西", "云南", "贵州", "广西", "甘肃", "青海", "新疆",
+                       "西藏", "海南", "广东", "深圳", "广州")
     final = []
     for n in dedup.values():
+        if not n.url or not n.date_verified:
+            continue
+        if any(p in n.title for p in other_provinces):
+            continue
         if not (win_start <= n.publish_date <= win_end):
             continue
         n.is_paid = config.is_paid_aggregator(n.url)
