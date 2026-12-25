@@ -46,15 +46,16 @@ def load_seed_notices(today: date) -> list[Notice]:
         # 窗口过滤：种子里注明"结果/终止"的也保留（供竞对分析），但需近1个月
         if not (win_start <= pub <= today):
             continue
+        is_paid_lead = "收费聚合站" in item.get("来源性质", "")
         n = Notice(
             title=title, url=url, publish_date=pub,
-            source="官网直连(深搜核实)",
+            source="收费聚合站·请人工核实" if is_paid_lead else "官网直连(深搜核实)",
             snippet=item.get("要点", ""),
             location=item.get("地市", "辽宁"),
             owner_name=item.get("业主", ""),
             raw_domain=(__import__("urllib.parse", fromlist=["urlparse"]).urlparse(url).netloc
                         if url else ""),
-            is_official=True, is_paid=False,
+            is_official=(not is_paid_lead) and bool(url), is_paid=is_paid_lead,
         )
         # 一手事实直接填入尽调八项（来源=官网）
         dept = item.get("负责部门", "")
@@ -81,19 +82,20 @@ def load_seed_notices(today: date) -> list[Notice]:
         elif "水利" in ind:
             parent_note = "辽宁省水利厅（据公开信息）"
 
-        n.d1_dept = f"{dept}【来源:官网原文】" if dept else "公开渠道未披露·需核实"
+        src_tag = "【来源:收费聚合站转载·请人工核实】" if is_paid_lead else "【来源:官网原文】"
+        n.d1_dept = f"{dept}{src_tag}" if dept else "公开渠道未披露·需核实"
         if contact and "未披露" in contact:
             ways = "/".join(x for x in [phone, email] if x and "未披露" not in x)
-            leader = (f"部门领导姓名公开渠道未披露·需核实；经办联系方式 {ways}【来源:官网原文】"
+            leader = (f"部门领导姓名公开渠道未披露·需核实；经办联系方式 {ways}{src_tag}"
                       if ways else "公开渠道未披露·需核实")
         elif contact:
-            leader = f"{contact}（{'/'.join(x for x in [phone, email] if x)}）【来源:官网原文】"
+            leader = f"{contact}（{'/'.join(x for x in [phone, email] if x)}）{src_tag}"
         elif phone or email:
-            leader = f"经办联系方式 {'/'.join(x for x in [phone, email] if x)}；领导姓名公开渠道未披露·需核实【来源:官网原文】"
+            leader = f"经办联系方式 {'/'.join(x for x in [phone, email] if x)}；领导姓名公开渠道未披露·需核实{src_tag}"
         else:
             leader = "公开渠道未披露·需核实"
         n.d2_dept_leader = leader
-        n.d3_parent_org = parent_note or "公开渠道未披露·需核实"
+        n.d3_parent_org = item.get("上级单位") or parent_note or "公开渠道未披露·需核实"
         n.d4_parent_leader = "公开渠道未披露·需核实（领导姓名未公开披露）"
         agents = item.get("近一年代理公司") or item.get("中选代理", "")
         n.d5_agents_1y = f"{agents}" if agents else "公开渠道未披露·需核实"

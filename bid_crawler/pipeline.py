@@ -23,7 +23,10 @@ def run_pipeline(today: date | None = None, analyze: bool = True,
 
     # 1) 官网直连种子库（全网深搜核实过的官方源，质量最高，作为骨架）
     seed_notices = seed.load_seed_notices(today)
-    source_names = ["官网直连(深搜核实)"] if seed_notices else []
+    source_names = []
+    for _sn in ("官网直连(深搜核实)", "收费聚合站·请人工核实"):
+        if any(n.source == _sn for n in seed_notices):
+            source_names.append(_sn)
 
     # 2) 全口径多引擎检索（增量发现；内部已做收费站过滤/归一化去重）
     crawled: list[Notice] = []

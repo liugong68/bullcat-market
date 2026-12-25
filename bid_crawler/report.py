@@ -73,7 +73,9 @@ def build_report(notices: list[Notice], report_date: date,
         if n.is_official:
             tags.append("<span class='tag green'>✓ 官方源</span>")
         elif n.is_paid:
-            tags.append("<span class='tag amber'>⚠ 收费站线索·已回溯</span>")
+            tags.append("<span class='tag amber'>⚠ 收费聚合站·请人工核实</span>"
+                        if not n.official_backtrack else
+                        "<span class='tag amber'>⚠ 收费站线索·已回溯</span>")
         parts.append("<div>" + "".join(tags) + "</div>")
         parts.append(f"<div class='owner'>招标人：{_esc(n.owner_name or '待核实')}</div>")
         # 原发布网址
