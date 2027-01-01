@@ -11,12 +11,13 @@ def _esc(s: str) -> str:
     return html.escape(str(s or ""))
 
 
-def _link(url: str, label: str = "") -> str:
+def _link(url: str, label: str = "", max_len: int = 60) -> str:
     """生成可点击链接（官方原发布网址）。"""
     if not url or not url.startswith("http"):
         return _esc(label or "无有效网址")
     txt = label or url
-    return f"<a href='{_esc(url)}' target='_blank' style='color:#7dd3fc;text-decoration:none'>{_esc(txt[:60])}</a>"
+    shown = txt if max_len <= 0 else txt[:max_len]
+    return f"<a href='{_esc(url)}' target='_blank' style='color:#7dd3fc;text-decoration:none'>{_esc(shown)}</a>"
 
 
 def build_report(notices: list[Notice], report_date: date,
@@ -68,7 +69,7 @@ def build_report(notices: list[Notice], report_date: date,
         parts.append(f"<div class='{cls}'>")
         # 标题：优先链接回溯/官方源，其余链接原始URL
         link_url = n.official_backtrack or n.url
-        parts.append(f"<div class='title'>{_link(link_url, n.title)}</div>")
+        parts.append(f"<div class='title'>{_link(link_url, n.title, 120)}</div>")
         tags = [f"<span class='tag'>{_esc(n.location)}</span>", f"<span class='tag'>{n.publish_date}</span>"]
         if n.is_official:
             tags.append("<span class='tag green'>✓ 官方源</span>")
@@ -81,7 +82,7 @@ def build_report(notices: list[Notice], report_date: date,
         # 原发布网址
         disp_url = n.official_backtrack or (n.url if n.is_official else "")
         if disp_url:
-            parts.append(f"<div class='kv'><b>原发布网址：</b>{_link(disp_url, disp_url[:90])}</div>")
+            parts.append(f"<div class='kv'><b>原发布网址：</b>{_link(disp_url, disp_url, 0)}</div>")
         elif n.is_paid:
             parts.append(f"<div class='kv' style='color:#fcd34d'><b>收费聚合站：</b>{_esc(n.raw_domain)}"
                          "（未找到官方源，请人工核实）</div>")
