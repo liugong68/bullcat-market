@@ -15,6 +15,43 @@ from .dedup import load_seen, save_seen
 logger = logging.getLogger(__name__)
 
 
+def _load_day_history(today: date) -> list[Notice]:
+    """读取当日已存档的机会，用于同日重跑时合并，防止简报/history 被增量覆盖。"""
+    p = config.HISTORY_DIR / f"{today.isoformat()}.json"
+    if not p.exists():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("[pipeline] 读取当日存档失败 %s: %s", p, exc)
+        return []
+    out: list[Notice] = []
+    for x in data.get("notices", []):
+        sq = x.get("source_quality", {})
+        dd = x.get("尽调", {})
+        out.append(Notice(
+            title=x["title"], url=x["url"],
+            publish_date=date.fromisoformat(x["publish_date"]),
+            source=x.get("source", ""), snippet=x.get("snippet", ""),
+            location=x.get("location", ""), owner_name=x.get("owner_name", ""),
+            raw_domain=sq.get("domain", ""),
+            is_paid=sq.get("is_paid_aggregator", False),
+            is_official=sq.get("is_official", False),
+            official_backtrack=sq.get("official_backtrack", ""),
+            d1_dept=dd.get("1_负责部门", ""),
+            d2_dept_leader=dd.get("2_部门领导", ""),
+            d3_parent_org=dd.get("3_上级单位", ""),
+            d4_parent_leader=dd.get("4_上级主管领导", ""),
+            d5_agents_1y=dd.get("5_近一年代理公司", ""),
+            d6_projects_1y=dd.get("6_近一年招标项目", ""),
+            d7_amounts_1y=dd.get("7_中标金额", ""),
+            d8_analysis=dd.get("8_分析数据", ""),
+            evidence=dd.get("来源链接", []),
+            analyzed=x.get("analyzed", False),
+        ))
+    return out
+
+
 def run_pipeline(today: date | None = None, analyze: bool = True,
                  analyze_limit: int = 20, max_queries: int = 60) -> dict:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -63,11 +100,22 @@ def run_pipeline(today: date | None = None, analyze: bool = True,
             client = TokenHubClient(model=ANALYSIS_MODEL)
             analyze_all(need, client)
 
-    official_cnt = sum(1 for n in fresh if n.is_official)
-    paid_cnt = sum(1 for n in fresh if n.is_paid)
+    # 4b) 同日重跑合并：以「当日全量机会」出简报，防止二次运行把先前的机会覆盖掉
+    day_existing = _load_day_history(today)
+    day_notices = list(fresh)
+    day_uids = {n.uid for n in day_notices}
+    for n in day_existing:
+        if n.uid not in day_uids:
+            day_uids.add(n.uid)
+            day_notices.append(n)
+    logger.info("[pipeline] 当日合并 %d 条（本次新增 %d + 当日已存 %d）",
+                len(day_notices), len(fresh), len(day_existing))
+
+    official_cnt = sum(1 for n in day_notices if n.is_official)
+    paid_cnt = sum(1 for n in day_notices if n.is_paid)
 
     # 4) 生成简报
-    html_str = report.build_report(fresh, today, source_names, win_start, win_end)
+    html_str = report.build_report(day_notices, today, source_names, win_start, win_end)
     out_path = report.save_report(html_str, today)
 
     # 5) 存档
@@ -75,11 +123,12 @@ def run_pipeline(today: date | None = None, analyze: bool = True,
     summary = {
         "date": today.isoformat(),
         "window": [win_start.isoformat(), win_end.isoformat()],
-        "total": len(merged), "fresh": len(fresh),
+        "total": len(merged), "fresh": len(day_notices),
+        "fresh_this_run": len(fresh),
         "official_sources": official_cnt, "paid_aggregators": paid_cnt,
-        "analyzed": sum(1 for n in fresh if n.analyzed),
+        "analyzed": sum(1 for n in day_notices if n.analyzed),
         "sources": source_names, "report_path": out_path,
-        "notices": [n.to_dict() for n in fresh],
+        "notices": [n.to_dict() for n in day_notices],
     }
     (config.HISTORY_DIR / f"{today.isoformat()}.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
