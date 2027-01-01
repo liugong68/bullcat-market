@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 PAT="$(security find-generic-password -s 'bullcat-market-github' -a 'liugong68' -w)"
 AUTH="$(printf 'liugong68:%s' "$PAT" | base64)"
 
-git add .gitignore README.md requirements.txt run_bid_crawler.py push_github.sh tokenhub examples bid_crawler output
+git add .gitignore README.md requirements.txt run_bid_crawler.py push_github.sh tokenhub examples bid_crawler output .github scripts
 if ! git diff --cached --quiet; then
   git commit -q -m "Daily intelligence sync $(date +%Y-%m-%d)"
 fi
