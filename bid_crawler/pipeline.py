@@ -92,29 +92,29 @@ def run_pipeline(today: date | None = None, analyze: bool = True,
     all_uids = {n.uid for n in merged}
     logger.info("[pipeline] 跨天去重后新增 %d 条", len(fresh))
 
-    # 5) 官网连接 + 尽调八项：种子已完成尽调，仅对脚本发现且未分析的做尽调
+    # 5) 官网连接 + 尽调八项：种子已完成尽调，脚本发现且未分析的也一并尽调（全量口径）
     if analyze:
-        need = [n for n in fresh if not n.analyzed][:analyze_limit]
+        need = [n for n in merged if not n.analyzed][:analyze_limit]
         if need:
             from .analyzer import ANALYSIS_MODEL, analyze_all
             client = TokenHubClient(model=ANALYSIS_MODEL)
             analyze_all(need, client)
 
-    # 4b) 同日重跑合并：以「当日全量机会」出简报，防止二次运行把先前的机会覆盖掉
+    # 4b) 同日重跑合并：把当日 history 中已有、但本轮窗口外/被过滤的条目补回，防止丢失
     day_existing = _load_day_history(today)
-    day_notices = list(fresh)
+    day_notices = list(merged)
     day_uids = {n.uid for n in day_notices}
     for n in day_existing:
-        if n.uid not in day_uids:
+        if n.uid not in day_uids and win_start <= n.publish_date <= today:
             day_uids.add(n.uid)
             day_notices.append(n)
-    logger.info("[pipeline] 当日合并 %d 条（本次新增 %d + 当日已存 %d）",
-                len(day_notices), len(fresh), len(day_existing))
+    logger.info("[pipeline] 简报输出 %d 条（窗口内全量 %d + 当日已存补充 %d）",
+                len(day_notices), len(merged), len(day_notices) - len(merged))
 
     official_cnt = sum(1 for n in day_notices if n.is_official)
     paid_cnt = sum(1 for n in day_notices if n.is_paid)
 
-    # 4) 生成简报
+    # 4) 生成简报（窗口内全量机会，不删减）
     html_str = report.build_report(day_notices, today, source_names, win_start, win_end)
     out_path = report.save_report(html_str, today)
 
@@ -123,7 +123,7 @@ def run_pipeline(today: date | None = None, analyze: bool = True,
     summary = {
         "date": today.isoformat(),
         "window": [win_start.isoformat(), win_end.isoformat()],
-        "total": len(merged), "fresh": len(day_notices),
+        "total": len(day_notices), "fresh": len(fresh),
         "fresh_this_run": len(fresh),
         "official_sources": official_cnt, "paid_aggregators": paid_cnt,
         "analyzed": sum(1 for n in day_notices if n.analyzed),
@@ -133,5 +133,6 @@ def run_pipeline(today: date | None = None, analyze: bool = True,
     (config.HISTORY_DIR / f"{today.isoformat()}.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    logger.info("[pipeline] 完成：合并 %d，新增 %d，简报 %s", len(merged), len(fresh), out_path)
+    logger.info("[pipeline] 完成：窗口内全量 %d，本次新增 %d，简报 %s",
+                len(day_notices), len(fresh), out_path)
     return summary
