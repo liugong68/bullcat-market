@@ -6,7 +6,11 @@ cd "$(dirname "$0")"
 PAT="$(security find-generic-password -s 'bullcat-market-github' -a 'liugong68' -w)"
 AUTH="$(printf 'liugong68:%s' "$PAT" | base64)"
 
-git add .gitignore README.md requirements.txt run_bid_crawler.py push_github.sh tokenhub examples bid_crawler output .github scripts
+# 注意：.github/workflows/ 由 GitHub 连接器/App 令牌管理（本机 PAT 无 workflow scope），
+# 此处仅对已存在且未跟踪/已变更的普通文件做提交，缺失路径自动跳过。
+for _p in .gitignore README.md requirements.txt run_bid_crawler.py push_github.sh tokenhub examples bid_crawler output .github scripts; do
+  [ -e "$_p" ] && git add "$_p"
+done
 if ! git diff --cached --quiet; then
   git commit -q -m "Daily intelligence sync $(date +%Y-%m-%d)"
 fi
