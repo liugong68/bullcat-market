@@ -1,0 +1,62 @@
+name: daily-bid-intelligence
+
+# 辽宁招标代理业务机会每日情报（云端版）
+# UTC 04:00 = 北京时间 12:00。GitHub 定时可能有数分钟延迟，属正常。
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch: {}   # 支持在 Actions 页面手动触发试跑
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-bid
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      # 云端无 TokenHub 密钥：--no-analyze 跳过 LLM 分析，
+      # 简报内容由官方源种子库（含全部八项尽调）保证，口径为窗口内全量。
+      - name: 运行每日爬虫（种子库全量 + 多引擎增量）
+        run: python3 run_bid_crawler.py --no-analyze --queries 40 --limit 10
+
+      - name: SMTP 发送简报邮件
+        env:
+          SMTP_HOST: smtp.qq.com
+          SMTP_PORT: '465'
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: python3 scripts/send_email_smtp.py
+
+      - name: 提交并推送简报与种子库更新
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .gitignore README.md requirements.txt run_bid_crawler.py push_github.sh \
+                  tokenhub examples bid_crawler output .github scripts
+          if git diff --cached --quiet; then
+            echo "无新增变更"
+          else
+            git commit -q -m "Daily intelligence sync $(date +%Y-%m-%d)"
+            git push
+          fi
