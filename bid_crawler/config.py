@@ -25,6 +25,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+import os
 import re
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,6 +40,24 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # 每日情报标准窗口：近 7 天新发布
 LOOKBACK_DAYS = 7
+
+# 云端部署兜底：GitHub Actions 的 workflow 文件由 App 权限管理，
+# 本机 PAT 无 workflow scope，故在云端运行时由代码侧强制生效全口径矩阵，
+# 避免旧 workflow 的 --queries 40/--limit 10 截断检索维度与尽调条数。
+CLOUD_MIN_QUERIES = 120
+CLOUD_MIN_ANALYZE_LIMIT = 20
+
+
+def effective_queries(max_queries: int) -> int:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return max(max_queries, CLOUD_MIN_QUERIES)
+    return max_queries
+
+
+def effective_analyze_limit(limit: int) -> int:
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return max(limit, CLOUD_MIN_ANALYZE_LIMIT)
+    return limit
 
 HEADERS = {
     "User-Agent": (

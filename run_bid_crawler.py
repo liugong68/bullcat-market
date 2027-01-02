@@ -34,8 +34,11 @@ def main():
     ap.add_argument("--coverage-only", action="store_true", help="仅输出检索矩阵覆盖度自检")
     args = ap.parse_args()
 
+    queries = config.effective_queries(args.queries)
+    limit = config.effective_analyze_limit(args.limit)
+
     if args.coverage_only:
-        print(json.dumps(config.coverage_summary(config.build_query_specs(args.queries)),
+        print(json.dumps(config.coverage_summary(config.build_query_specs(queries)),
                          ensure_ascii=False, indent=2))
         return
 
@@ -49,7 +52,7 @@ def main():
 
     result = run_pipeline(
         today=today, analyze=not args.no_analyze,
-        analyze_limit=args.limit, max_queries=args.queries,
+        analyze_limit=limit, max_queries=queries,
         lookback=args.lookback,
         probe_portals=not args.no_portals,
         backtrack=not args.no_backtrack,
