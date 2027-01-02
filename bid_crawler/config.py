@@ -73,8 +73,14 @@ HEADERS_MOBILE = {
     ),
     "Accept-Language": "zh-CN,zh;q=0.9",
 }
-REQUEST_DELAY = 1.5
-REQUEST_TIMEOUT = 25
+REQUEST_DELAY = 0.6
+REQUEST_TIMEOUT = 10
+# 并发度：保证 120 条检索 + 27 平台探测 + 回溯可在数分钟内完成，
+# 满足 GitHub Actions 每日定时与 30 分钟超时约束。
+CONCURRENCY = 4
+PORTAL_CONCURRENCY = 6
+BACKTRACK_LIMIT = 8
+BACKTRACK_CONCURRENCY = 4
 UA_POOL = [
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0 Safari/537.36",

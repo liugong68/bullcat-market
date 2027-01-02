@@ -18,6 +18,7 @@ import logging
 import random
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -245,17 +246,26 @@ def fetch(win_start: date, win_end: date, max_queries: int = 120,
     """按全口径分层矩阵执行检索并返回去重后的 Notice 列表。"""
     specs = specs or config.build_query_specs(max_queries)
     all_notices: list[Notice] = []
-    sess = requests.Session()
     engine_items = list(config.ENGINES.items())
+    tasks = [(i, spec, engine_items[(i - 1) % len(engine_items)][0])
+             for i, spec in enumerate(specs, 1)]
 
-    for i, spec in enumerate(specs, 1):
-        engine, _ = engine_items[(i - 1) % len(engine_items)]
-        found = fetch_one(spec.q, win_start, win_end, engine, spec, sess)
-        all_notices.extend(found)
-        if found:
-            logger.info("[search] %d/%d [%s|%s] q=%s -> %d 条",
-                        i, len(specs), spec.layer, engine, spec.q[:34], len(found))
-        time.sleep(config.REQUEST_DELAY + random.uniform(0, 0.6))
+    def _run(task):
+        i, spec, engine = task
+        sess = requests.Session()
+        try:
+            found = fetch_one(spec.q, win_start, win_end, engine, spec, sess)
+            if found:
+                logger.info("[search] %d/%d [%s|%s] q=%s -> %d 条",
+                            i, len(specs), spec.layer, engine, spec.q[:34], len(found))
+            return found
+        finally:
+            sess.close()
+            time.sleep(config.REQUEST_DELAY + random.uniform(0, 0.4))
+
+    with ThreadPoolExecutor(max_workers=config.CONCURRENCY) as pool:
+        for found in pool.map(_run, tasks):
+            all_notices.extend(found)
 
     final = dedup_and_filter(all_notices, win_start, win_end)
     logger.info("[search] 完成：%d queries × %d 引擎，原始 %d，窗口内去重后 %d，官方源 %d",

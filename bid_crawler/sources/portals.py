@@ -15,6 +15,7 @@ import logging
 import random
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from urllib.parse import urljoin, urlparse
 
@@ -110,9 +111,9 @@ def _parse_listing(html: bytes, base_url: str, portal: dict,
 
 
 def fetch_portal_notices(win_start: date, win_end: date,
-                         timeout: int = 12,
+                         timeout: int = 8,
                          include_owner_portals: bool = True) -> tuple[list[Notice], list[dict]]:
-    """直连各官方交易平台与业主官网，返回 (公告列表, 连通性报告)。"""
+    """直连各官方交易平台与业主官网，返回 (公告列表, 连通性报告)；并发执行保证云端时效。"""
     portals: list[dict] = []
     for cat in ("官方交易平台", "业主官网"):
         if cat == "业主官网" and not include_owner_portals:
@@ -120,43 +121,49 @@ def fetch_portal_notices(win_start: date, win_end: date,
         for p in config.PLATFORMS[cat]:
             portals.append({**p, "category": cat})
 
-    notices: list[Notice] = []
-    report: list[dict] = []
-    for portal in portals:
+    def _one(portal):
         rec = probe_portal(portal, timeout=timeout)
         rec["category"] = portal["category"]
-        report.append(rec)
-        if not rec["ok"]:
-            continue
-        try:
-            r = requests.get(rec["url"], headers=_headers(), timeout=timeout)
-            found = _parse_listing(r.content, rec["url"], portal, win_start, win_end)
-            rec["hits"] = len(found)
+        found = []
+        if rec["ok"]:
+            try:
+                r = requests.get(rec["url"], headers=_headers(), timeout=timeout)
+                found = _parse_listing(r.content, rec["url"], portal, win_start, win_end)
+                rec["hits"] = len(found)
+            except Exception as exc:
+                rec["hits"] = 0
+                logger.debug("[portals] %s 列表解析失败: %s", portal["name"], exc)
+        return found, rec
+
+    notices: list[Notice] = []
+    report: list[dict] = []
+    with ThreadPoolExecutor(max_workers=config.PORTAL_CONCURRENCY) as pool:
+        for found, rec in pool.map(_one, portals):
             notices.extend(found)
-        except Exception as exc:
-            rec["hits"] = 0
-            logger.debug("[portals] %s 列表解析失败: %s", portal["name"], exc)
+            report.append(rec)
     return notices, report
 
 
 def backtrack_leads(notices: list[Notice], win_start: date, win_end: date,
-                    limit: int = 20) -> int:
-    """对聚合源线索回溯官方源；成功则改写 official_backtrack 并清除待复核标记。"""
+                    limit: int = config.BACKTRACK_LIMIT) -> int:
+    """对聚合源线索回溯官方源；并发执行并控制上限，成功则改写 official_backtrack 并清除待复核标记。"""
     from . import official
+    candidates = [n for n in notices if (n.is_paid or not n.is_official)][:limit]
+    if not candidates:
+        return 0
+
+    def _one(n):
+        return n, official.backtrack_official(n.title, n.owner_name)
+
     done = 0
-    for n in notices:
-        if not (n.is_paid or not n.is_official):
-            continue
-        if done >= limit:
-            break
-        official_url = official.backtrack_official(n.title, n.owner_name)
-        if official_url:
-            n.official_backtrack = official_url
-            n.is_official = True
-            n.needs_official_recheck = False
-            n.coverage_dims = list(dict.fromkeys(n.coverage_dims + ["官方源回溯成功"]))
-            done += 1
-        else:
-            n.needs_official_recheck = True
-        time.sleep(0.4)
+    with ThreadPoolExecutor(max_workers=config.BACKTRACK_CONCURRENCY) as pool:
+        for n, official_url in pool.map(_one, candidates):
+            if official_url:
+                n.official_backtrack = official_url
+                n.is_official = True
+                n.needs_official_recheck = False
+                n.coverage_dims = list(dict.fromkeys(n.coverage_dims + ["官方源回溯成功"]))
+                done += 1
+            else:
+                n.needs_official_recheck = True
     return done
