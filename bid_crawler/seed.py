@@ -25,8 +25,10 @@ def _parse_date(s: str, fallback: date) -> date:
         return fallback
 
 
-def load_seed_notices(today: date) -> list[Notice]:
-    """加载种子库公告，转为 Notice（含官网一手事实）。"""
+def load_seed_notices(today: date, lookback: int | None = None) -> list[Notice]:
+    """加载种子库公告，转为 Notice（含官网一手事实与全口径分类）。"""
+    from datetime import timedelta
+    from urllib.parse import urlparse
     p = config.SEED_PATH
     if not p.exists():
         logger.warning("[seed] 种子库不存在: %s", p)
@@ -37,25 +39,35 @@ def load_seed_notices(today: date) -> list[Notice]:
         logger.error("[seed] 读取种子库失败: %s", exc)
         return []
 
-    win_start = today - __import__("datetime").timedelta(days=config.LOOKBACK_DAYS - 1)
+    win_start, win_end = config.window_dates(today, lookback)
     notices = []
     for item in data.get("公告", []):
         title = f"{item.get('业主','')}{item.get('标题','')}"
         url = item.get("官方网址", "")
         pub = _parse_date(item.get("发布", ""), today)
-        # 窗口过滤：种子里注明"结果/终止"的也保留（供竞对分析），但需近1个月
-        if not (win_start <= pub <= today):
+        # 窗口过滤：结果/终止类保留供竞对分析，但须落在检索窗口内
+        if not (win_start <= pub <= win_end):
             continue
         is_paid_lead = "收费聚合站" in item.get("来源性质", "")
+        cls = config.classify_notice(title, item.get("要点", ""), url)
         n = Notice(
             title=title, url=url, publish_date=pub,
             source="收费聚合站·请人工核实" if is_paid_lead else "官网直连(深搜核实)",
             snippet=item.get("要点", ""),
-            location=item.get("地市", "辽宁"),
+            location=item.get("地市", cls["location"]) or cls["location"],
             owner_name=item.get("业主", ""),
-            raw_domain=(__import__("urllib.parse", fromlist=["urlparse"]).urlparse(url).netloc
-                        if url else ""),
+            category=cls["category"], owner_type=cls["owner_type"],
+            status=cls["status"], is_core=cls["is_core"],
+            coverage_dims=["种子库-深搜核实", item.get("行业", "")],
+            raw_domain=(urlparse(url).netloc if url else ""),
             is_official=(not is_paid_lead) and bool(url), is_paid=is_paid_lead,
+            needs_official_recheck=is_paid_lead,
+            select_method=item.get("遴选方式", ""),
+            service_period=item.get("服务期", ""),
+            incumbent_agents=item.get("近一年代理公司") or item.get("中选代理", ""),
+            key_dates=item.get("截止", ""),
+            qualification=item.get("资格门槛", ""),
+            entry_point=item.get("切入要点", ""),
         )
         # 一手事实直接填入尽调八项（来源=官网）
         dept = item.get("负责部门", "")
@@ -83,28 +95,28 @@ def load_seed_notices(today: date) -> list[Notice]:
             parent_note = "辽宁省水利厅（据公开信息）"
 
         src_tag = "【来源:收费聚合站转载·请人工核实】" if is_paid_lead else "【来源:官网原文】"
-        n.d1_dept = f"{dept}{src_tag}" if dept else "公开渠道未披露·需核实"
+        n.d1_dept = f"{dept}{src_tag}" if dept else "公告未披露·需核实"
         if contact and "未披露" in contact:
             ways = "/".join(x for x in [phone, email] if x and "未披露" not in x)
-            leader = (f"部门领导姓名公开渠道未披露·需核实；经办联系方式 {ways}{src_tag}"
-                      if ways else "公开渠道未披露·需核实")
+            leader = (f"部门领导姓名公告未披露·需核实；经办联系方式 {ways}{src_tag}"
+                      if ways else "公告未披露·需核实")
         elif contact:
             leader = f"{contact}（{'/'.join(x for x in [phone, email] if x)}）{src_tag}"
         elif phone or email:
-            leader = f"经办联系方式 {'/'.join(x for x in [phone, email] if x)}；领导姓名公开渠道未披露·需核实{src_tag}"
+            leader = f"经办联系方式 {'/'.join(x for x in [phone, email] if x)}；领导姓名公告未披露·需核实{src_tag}"
         else:
-            leader = "公开渠道未披露·需核实"
+            leader = "公告未披露·需核实"
         n.d2_dept_leader = leader
-        n.d3_parent_org = item.get("上级单位") or parent_note or "公开渠道未披露·需核实"
-        n.d4_parent_leader = "公开渠道未披露·需核实（领导姓名未公开披露）"
+        n.d3_parent_org = item.get("上级单位") or parent_note or "公告未披露·需核实"
+        n.d4_parent_leader = "公告未披露·需核实（领导姓名未公开披露）"
         agents = item.get("近一年代理公司") or item.get("中选代理", "")
-        n.d5_agents_1y = f"{agents}" if agents else "公开渠道未披露·需核实"
+        n.d5_agents_1y = f"{agents}" if agents else "公告未披露·需核实"
         projects = item.get("近一年招标项目") or item.get("标题", "")
         n.d6_projects_1y = f"{projects}"
         quote_ = item.get("报价", "")
         amounts = item.get("金额", "")
         n.d7_amounts_1y = (f"{quote_ or amounts}" if (quote_ or amounts)
-                           else "公开渠道未披露·需核实")
+                           else "公告未披露·需核实")
         # 可操作分析：优先使用人工核实过的定制分析
         deadline = item.get("截止", "")
         custom_analysis = item.get("尽调分析", "")
