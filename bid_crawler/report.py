@@ -46,6 +46,59 @@ def _tag(text: str, cls: str = "") -> str:
     return f"<span class='tag {cls}'>{_esc(text)}</span>"
 
 
+INLINE_TAG_RE = re.compile(r"<(body|td|li|p|h1|h2|h3|div|span)\b([^>]*)>", re.I)
+NEUTRAL_DIV_CLASSES = {"wrap", "hero", "card", "hot", "official", "paid", "kpi", "kv",
+                       "grid", "two", "sub", "muted", "empty", "foot"}
+CLASS_COLORS = {"urg": "#ff8e9b", "hl": "#ffcf6e", "ok": "#7fe6b8",
+                "t-new": "#6ee7ff", "t-hot": "#ff9aa5", "t-org": "#9bd0ff",
+                "t-info": "#8de8c4", "t-warn": "#ffd98a", "t-red": "#ff9aa5",
+                "kicker": "#49d4ff", "muted": "#a8c6e2"}
+
+
+def _inline_email_colors(html_str: str) -> str:
+    """邮件客户端兼容：为文本容器显式注入浅色字体，防止 QQ 邮箱等重置 body 继承色后深色背景黑字不可见。"""
+    def repl(m):
+        tag, attrs = m.group(1).lower(), m.group(2)
+        cm = re.search(r"class\s*=\s*['\"]([^'\"]+)['\"]", attrs)
+        cls = set(cm.group(1).split()) if cm else set()
+        if tag == "div" and (not (cls & NEUTRAL_DIV_CLASSES) or "action" in cls):
+            return m.group(0)
+        if tag == "span" and not (cls & set(CLASS_COLORS)):
+            return m.group(0)
+        color = "#eef5ff"
+        for k, v in CLASS_COLORS.items():
+            if k in cls:
+                color = v
+                break
+        else:
+            if tag == "h1" or tag == "h2":
+                color = "#f2f9ff"
+            elif tag == "h3":
+                color = "#7fe3ff"
+            elif "sub" in cls or "muted" in cls or "empty" in cls:
+                color = "#a8c6e2"
+            elif "foot" in cls:
+                color = "#9ab8d6"
+            elif "kv" in cls:
+                color = "#e2ecfa"
+        if re.search(r"\bcolor\s*:", attrs, re.I):
+            return m.group(0)
+        if re.search(r"\bstyle\s*=", attrs, re.I):
+            return re.sub(
+                r"(style\s*=\s*['\"])([^'\"]*)(['\"])",
+                lambda s: s.group(1) + s.group(2).rstrip(";") + f";color:{color}" + s.group(3),
+                m.group(0), count=1, flags=re.I,
+            )
+        return f"<{tag}{attrs} style='color:{color}'>"
+
+    out = INLINE_TAG_RE.sub(repl, html_str)
+    # KPI 卡片内的数字与说明文字显式着色
+    out = out.replace("<b>", "<b style='color:#49d4ff'>")
+    out = re.sub(r"(<div class='kpi'[^>]*><b[^>]*>[^<]*</b>)<span>", r"\1<span style='color:#b4d2ee'>", out)
+    out = re.sub(r"(<div class=\"kpi\"[^>]*><b[^>]*>[^<]*</b>)<span>", r"\1<span style='color:#b4d2ee'>", out)
+    return out
+
+
 def _extract_deadline(n: Notice) -> date | None:
     """从 key_dates / 正文提取最早的未来截止或开标日期。"""
     txt = (n.key_dates or "") + " " + (n.official_text or "")[:2000]
@@ -83,16 +136,17 @@ def build_report(notices: list[Notice], report_date: date,
     paid_cnt = sum(1 for n in notices if n.is_paid or n.needs_official_recheck)
 
     css = """
-    body{margin:0;background:#070d18;color:#dbe7f5;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;line-height:1.7;font-size:14px}
+    body{margin:0;background:#070d18;color:#eef5ff;font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;line-height:1.7;font-size:14px}
+    body,div.wrap,div.hero,div.card,div.kpi,div.kv,div.foot,p,li,td,th,h1,h2,h3{color:#eef5ff}
     .wrap{max-width:1180px;margin:0 auto;padding:26px 22px 60px}
     .hero{background:linear-gradient(135deg,#0e1f3a 0%,#0a162b 55%,#102a42 100%);border:1px solid #1f4b73;border-radius:14px;padding:24px 28px;box-shadow:0 0 38px rgba(26,120,200,.14)}
     .kicker{color:#49d4ff;font-size:12px;letter-spacing:2px;font-weight:700}
     h1{margin:8px 0 6px;font-size:26px;color:#f2f9ff;letter-spacing:.5px}
-    .sub{color:#8fb2d4;font-size:13px}
+    .sub{color:#a8c6e2;font-size:13px}
     .kpis{display:flex;flex-wrap:wrap;gap:12px;margin-top:18px}
     .kpi{background:rgba(15,42,72,.85);border:1px solid #225582;border-radius:10px;padding:10px 16px;min-width:140px}
     .kpi b{display:block;font-size:22px;color:#49d4ff}
-    .kpi span{font-size:12px;color:#93b4d4}
+    .kpi span{font-size:12px;color:#b4d2ee}
     h2{font-size:18px;color:#f2f9ff;margin:32px 0 12px;padding-left:12px;border-left:4px solid #2fd0ff;letter-spacing:.5px}
     h3{font-size:15px;color:#7fe3ff;margin:0 0 8px}
     .card{background:#0c1729;border:1px solid #1d3b5c;border-radius:12px;padding:18px 20px;margin-bottom:14px}
@@ -108,24 +162,24 @@ def build_report(notices: list[Notice], report_date: date,
     table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
     th,td{border:1px solid #1c3b5a;padding:8px 10px;text-align:left;vertical-align:top}
     th{background:#102840;color:#8fd8ff;font-weight:700;white-space:nowrap}
-    td{background:#0a1424}
+    td{background:#0a1424;color:#eef5ff}
     a{color:#5fd0ff;text-decoration:none;border-bottom:1px dotted #2b7ea8}
     a:hover{color:#a7ecff}
     .hl{color:#ffcf6e;font-weight:700}
     .urg{color:#ff8e9b;font-weight:700}
     .ok{color:#7fe6b8;font-weight:700}
     ul{margin:6px 0 6px 18px;padding:0}
-    li{margin:5px 0}
-    .kv{font-size:13px;color:#cbd5e1;margin:4px 0}
+    li{margin:5px 0;color:#eef5ff}
+    .kv{font-size:13px;color:#e2ecfa;margin:4px 0}
     .kv b{color:#7fd8ff}
     .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;margin:10px 0}
     .action{background:#0f2a1d;border:1px solid #166534;border-radius:8px;padding:12px;margin-top:10px;font-size:13px;color:#bbf7d0}
     .action b{color:#86efac}
-    .muted{color:#7e9ebd;font-size:12px}
-    .empty{color:#7e9ebd;font-size:14px;padding:10px 0}
+    .muted{color:#a8c6e2;font-size:12px}
+    .empty{color:#a8c6e2;font-size:14px;padding:10px 0}
     .two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
     @media(max-width:820px){.two{grid-template-columns:1fr}.grid{grid-template-columns:1fr}}
-    .foot{margin-top:28px;padding-top:14px;border-top:1px solid #1b3754;color:#6e90b0;font-size:12px}
+    .foot{margin-top:28px;padding-top:14px;border-top:1px solid #1b3754;color:#9ab8d6;font-size:12px}
     """
 
     parts = [
@@ -296,7 +350,7 @@ def build_report(notices: list[Notice], report_date: date,
         "仅汇总公开信息用于合法市场竞争 ｜ 所有链接可点击溯源</div>"
     )
     parts.append("</div></body></html>")
-    return "\n".join(parts)
+    return _inline_email_colors("\n".join(parts))
 
 
 def save_report(html_str: str, report_date: date) -> str:
